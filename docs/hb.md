@@ -190,9 +190,27 @@ scp -r "havok:$(ssh havok hb last)" .   # copies the most recent scan folder
   ssh -N -L 5901:localhost:5901 havok      # leave running; tunnels the box's VNC over SSH
   ```
   Then in Finder: **Go → Connect to Server**, enter `vnc://localhost:5901`, and give the VNC
-  password. The VNC server only listens on the box itself, so the SSH tunnel is the way in.
+  password (the admin password from setup). The VNC server only listens on the box itself, so the
+  SSH tunnel is the way in. One line that does both, from Terminal on the Mac:
+  ```bash
+  ssh -f -N -L 5901:localhost:5901 havok && open vnc://localhost:5901
+  ```
+  From anywhere, with Tailscale on the box (`kali-setup.sh --tailscale`, then `sudo tailscale up`)
+  and on the Mac: use the box's Tailscale name instead of `havok`, e.g.
+  `ssh -f -N -L 5901:localhost:5901 havok@free-candy-van && open vnc://localhost:5901`.
+  This is its own 1280x800 desktop, separate from the case screen, so it fits the Mac window.
 - **Full Kali desktop in a browser:** the dashboard's Desktop tab (noVNC) works in Safari, on the
   Mac, a tablet or a phone. See `docs/desktop.md`.
+
+### 5. If the box hangs or won't boot
+
+- **Hang:** the Pi's hardware watchdog is armed by setup. If the system freezes for 14 seconds the
+  Pi resets itself and comes back on its own.
+- **Bad boot settings:** setup keeps a known-good copy of `cmdline.txt` and `config.txt` in
+  `/boot/firmware/havokbox-known-good/`. After a change that boots fine, save it with
+  `sudo hb-boot-save`. To go back: `sudo hb-boot-restore`, then reboot. If the box won't boot at
+  all, put the SD card in the Mac; the boot partition opens in Finder, and you can copy the two
+  files from `havokbox-known-good` over the broken ones.
 
 ## Command toolbox (`hb kit`)
 

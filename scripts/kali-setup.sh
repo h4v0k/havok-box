@@ -24,6 +24,7 @@
 #   --wifi 'SSID:PASS'   a known network to join (repeat; first = preferred). Prompted if none given
 #   --ap-ssid <name>     the box's own fallback network name  (default free-candy-van)
 #   --no-claude          don't install Claude Code
+#   --screen-flip        the case screen is mounted upside down: rotate login, desktop and boot text 180°
 #   --unattended         never prompt; needs --admin-pass (or env) or one is generated
 #   --app-dir <path>     where the repo lives                  (default: this repo)
 #   -h, --help           show this and exit
@@ -42,6 +43,7 @@ WANT_DESKTOP=1
 WANT_CONSOLE=0
 WANT_TAILSCALE=0
 WANT_CLAUDE=1
+WANT_FLIP=0
 WIFI_LIST=()
 AP_SSID="free-candy-van"
 UNATTENDED=0
@@ -72,6 +74,7 @@ while [ $# -gt 0 ]; do
     --enable-console) WANT_CONSOLE=1; shift;;
     --tailscale)     WANT_TAILSCALE=1; shift;;
     --no-claude)     WANT_CLAUDE=0; shift;;
+    --screen-flip)   WANT_FLIP=1; shift;;
     --wifi)          WIFI_LIST+=("$2"); shift 2;;
     --ap-ssid)       AP_SSID="$2"; shift 2;;
     --unattended)    UNATTENDED=1; shift;;
@@ -635,6 +638,75 @@ DESKTOP
 install -m 0755 -o "$RUN_USER" -g "$RUN_USER" /usr/share/applications/havok-box.desktop "$DESK/"
 install -m 0755 -o "$RUN_USER" -g "$RUN_USER" /usr/share/applications/havok-box-kit.desktop "$DESK/"
 ok "hb installed: run 'hb' for menus, 'hb gui' or the desktop icon for windows (scans in $DATA_DIR/scans)"
+
+# ---- hardware watchdog: a hung Pi reboots itself --------------------------------
+say "Hardware watchdog (reboots the Pi if it locks up)"
+install -d /etc/systemd/system.conf.d
+cat > /etc/systemd/system.conf.d/50-havokbox-hw-watchdog.conf <<'EOF'
+# Managed by havok-box kali-setup.sh. systemd pets the Pi's hardware watchdog; if the system
+# hangs for 14 s the Pi resets. (14 s: the Pi's watchdog tops out just under 16 s.)
+[Manager]
+RuntimeWatchdogSec=14s
+RebootWatchdogSec=2min
+EOF
+if [ -e /dev/watchdog ] || [ -e /dev/watchdog0 ]; then
+  systemctl daemon-reexec && ok "armed: 14 s (takes effect now)"
+else
+  warn "no /dev/watchdog yet; add 'dtparam=watchdog=on' to config.txt and reboot"
+fi
+
+# ---- boot-config backup: a known-good copy you can restore -----------------------
+say "Boot-config backup (known-good cmdline.txt and config.txt)"
+BOOT_DIR=/boot/firmware; [ -f "$BOOT_DIR/cmdline.txt" ] || BOOT_DIR=/boot
+cat > /usr/local/sbin/hb-boot-save <<EOF
+#!/usr/bin/env bash
+# Save the current boot files as the known-good copy (run after a change that boots fine).
+set -euo pipefail
+d="$BOOT_DIR/havokbox-known-good"; mkdir -p "\$d"
+cp "$BOOT_DIR/cmdline.txt" "$BOOT_DIR/config.txt" "\$d/"
+date > "\$d/saved-at.txt"
+echo "saved known-good boot files to \$d"
+EOF
+cat > /usr/local/sbin/hb-boot-restore <<EOF
+#!/usr/bin/env bash
+# Put the known-good boot files back (keeps the current ones as *.before-restore), then reboot.
+set -euo pipefail
+d="$BOOT_DIR/havokbox-known-good"
+[ -f "\$d/cmdline.txt" ] || { echo "no known-good copy in \$d (run hb-boot-save first)" >&2; exit 1; }
+for f in cmdline.txt config.txt; do cp "$BOOT_DIR/\$f" "$BOOT_DIR/\$f.before-restore"; cp "\$d/\$f" "$BOOT_DIR/\$f"; done
+echo "restored from \$d (saved \$(cat "\$d/saved-at.txt" 2>/dev/null)); reboot to use it"
+EOF
+chmod 0755 /usr/local/sbin/hb-boot-save /usr/local/sbin/hb-boot-restore
+if [ ! -f "$BOOT_DIR/havokbox-known-good/cmdline.txt" ]; then
+  /usr/local/sbin/hb-boot-save >/dev/null && ok "known-good copy saved in $BOOT_DIR/havokbox-known-good"
+else
+  ok "known-good copy already there (update it with: sudo hb-boot-save)"
+fi
+
+# ---- case screen mounted upside down (optional) ----------------------------------
+if [ "$WANT_FLIP" -eq 1 ]; then
+  say "Case screen: rotate 180° (login, desktop, boot text)"
+  cat > /usr/local/bin/hb-screen-rotate <<'EOF'
+#!/bin/sh
+for o in $(xrandr --query | awk '/ connected/{print $1}'); do
+  xrandr --output "$o" --rotate inverted
+done
+EOF
+  chmod 0755 /usr/local/bin/hb-screen-rotate
+  install -d /etc/lightdm/lightdm.conf.d
+  printf '[Seat:*]\ndisplay-setup-script=/usr/local/bin/hb-screen-rotate\n' > /etc/lightdm/lightdm.conf.d/50-rotate.conf
+  cat > /etc/xdg/autostart/hb-screen-rotate.desktop <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Rotate screen 180
+Exec=/usr/local/bin/hb-screen-rotate
+EOF
+  if [ -f "$BOOT_DIR/cmdline.txt" ] && ! grep -q 'fbcon=rotate:2' "$BOOT_DIR/cmdline.txt"; then
+    sed -i '1 s/$/ fbcon=rotate:2/' "$BOOT_DIR/cmdline.txt"
+    [ "$(wc -l < "$BOOT_DIR/cmdline.txt")" -le 1 ] || warn "cmdline.txt is more than one line; check it before rebooting"
+  fi
+  ok "rotation set (applies at the next login screen / reboot)"
+fi
 
 # ---- systemd units: dashboard + watchdog ------------------------------------
 say "systemd units (dashboard + watchdog)"
