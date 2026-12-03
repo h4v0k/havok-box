@@ -160,10 +160,16 @@ def ring(rssi) -> str:
 class Live:
     """RAM-only view of what's around right now (names included; never written to disk)."""
 
-    def __init__(self, familiar=()):
+    def __init__(self, familiar=(), knows=None):
         self.familiar = set(familiar)
+        self.knows = knows               # (radio, key) -> bool: the area cache
         self.rows: dict[str, dict] = {}
         self.lock = threading.Lock()   # collector threads write, the HTTP thread reads
+
+    def row(self, key: str) -> dict | None:
+        with self.lock:
+            r = self.rows.get(key)
+            return dict(r) if r else None
 
     def name_of(self, key: str) -> str | None:
         with self.lock:
@@ -184,7 +190,8 @@ class Live:
                     return {}
             r = self.rows[key] = {"key": key, "radio": radio, "kind": kind, "name": None, "rssi": None,
                                   "first": ts, "last": ts, "random": bool(random_addr),
-                                  "familiar": key in self.familiar, "flagged": False, "extra": None}
+                                  "familiar": key in self.familiar or bool(self.knows and self.knows(radio, key)),
+                                  "flagged": False, "extra": None}
         r["last"] = max(r["last"], ts)
         r["first"] = min(r["first"], ts)
         if isinstance(rssi, (int, float)):
@@ -216,7 +223,7 @@ class Live:
             return self._is_new(r, session_age_s)
 
     def _is_new(self, r: dict, session_age_s: float) -> bool:
-        if not r or r["familiar"] or r["flagged"] or r["random"] or session_age_s < LEARN_S:
+        if not r or r["familiar"] or r["flagged"] or r["random"] or session_age_s < LEARN_S:   # learning
             return False
         if not isinstance(r["rssi"], (int, float)) or r["rssi"] < NEW_MIN_RSSI:
             return False

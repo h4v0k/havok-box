@@ -27,6 +27,10 @@ owner's phone; see `docs/mesh.md`). The owner (havok) drives it from a phone das
   or similar from a shell, and don't add or remove anything on the Known devices tab or in
   `/data/havokbox/owned.json`. The one exception is the Meshtastic bridge, which messages
   the owner's own node. Keep its replies report-only.
+- **Watch and the area cache are the owner's.** Don't start or stop watch mode, ack its alerts, or
+  clear the area cache (`/api/watch*`, `/api/area/*`), even though the box's own browser reaches
+  them without a token. The settings deny for those paths is best-effort, not a security boundary:
+  this rule is what counts.
 - **Don't touch secrets.** Leave `/etc/havokbox/`, `/data/havokbox/secrets/`, `config/box.json` and
   the dashboard token alone.
 - **Ask before you change** system config: networking (`havokbox-net`, NetworkManager), firewall,

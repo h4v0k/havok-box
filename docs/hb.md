@@ -202,28 +202,40 @@ scp -r "havok:$(ssh havok hb last)" .   # copies the most recent scan folder
 - **Full Kali desktop in a browser:** the dashboard's Desktop tab (noVNC) works in Safari, on the
   Mac, a tablet or a phone. See `docs/desktop.md`.
 
-### 5. Watch screen (parked neighborhood radio monitor)
+### 5. Watch screen and the area cache (what's new around the box)
 
-Double-click **havok-box Watch** on the box's desktop (or open `/watch.html` on the dashboard from
-the phone or Mac, or the **Watch screen** button on the Drive tab). Press **Start watching**: the box
-holds its radios, listens only, and shows:
+Double-click **havok-box Watch** on the box's desktop. On the box itself there's **no token**: the
+page and its controls answer only to the box's own browser (loopback, with a loopback address in
+the browser's address bar). From the phone or Mac, open `/watch.html` on the dashboard (or the
+**Watch screen** button on the Drive tab); there the dashboard token you already saved is used.
+The first time on the box's browser, accept the certificate warning once.
 
-- **Around the box:** a radar of everything heard in the last 5 minutes, sorted by signal strength
-  into close / nearby / far rings (strength only, not direction). Bluetooth, Wi-Fi, rtl_433 sensors
-  (weather stations, alarm and door sensors, doorbells, meters, key fobs, tire sensors) on
-  315/433.92/915 MHz, and LoRa nodes the Meshtastic bridge has heard.
-- **New here:** the first 30 minutes of a watch are a learning period. After that, a device that
-  wasn't heard in an earlier watch or during learning, is close (about -65 dBm or stronger) and
-  stays for 2+ minutes raises a low alert. Phones' rotating Bluetooth and Wi-Fi addresses never
-  count as new. "Familiar" comes from past watches kept for the retention period (7 days default).
-- **Jamming check:** every 5 minutes the 315, 433 and 915 MHz noise floor is measured. Each band
-  learns its normal level; three sweeps in a row 10 dB above it raise an alert.
-- **Alerts:** new devices, jamming, drones broadcasting Remote ID, and Kismet's Wi-Fi attack alerts.
+**The area cache.** The box remembers every device it has heard where it's parked, and keeps that
+list for six months after a device was last heard:
 
-Names are kept in memory only while watching; the disk keeps the same keyed-hash IDs a drive does.
+- **Fed by:** Watch mode (Bluetooth, Wi-Fi, 315/433/915 MHz sensors, tire sensors, LoRa nodes) and
+  every dashboard scan (Bluetooth, Wi-Fi access points, network hosts with a MAC, 433 MHz sensors,
+  sub-GHz remotes). Drives don't feed it: the area is where you park, not everywhere you drive.
+- **First contact learns:** the first scan of a radio, or the first 30 minutes of the first watch,
+  fills the cache silently, so day one isn't a flood of "new".
+- **After that, anything not in the cache shows up under New in the area** the first time it's
+  heard, with its name and address, the time, and whether a watch or a scan found it. Then it's
+  remembered. Tap **Got it** to dim an entry.
+- **Close and staying:** while watching, a new device that's close (about -65 dBm or stronger) and
+  stays 2+ minutes also raises a medium alert, which is sent to your phone if notifications are on.
+- **Never cached:** phones' rotating Bluetooth and Wi-Fi addresses (they'd look new every time).
+- **Moved somewhere else?** **Forget what's normal here** (two taps) clears the cache and the box
+  relearns.
+
+**Watch mode** (Start watching) holds the radios and listens only:
+
+- **Around the box:** a radar of everything heard in the last 5 minutes, sorted into close / nearby
+  / far rings by signal strength (not direction), plus the closest 25 with names.
+- **Jamming check:** every 5 minutes the 315, 433 and 915 MHz noise floor is measured; three sweeps
+  in a row 10 dB above a band's learned normal raise an alert.
+- **Alerts:** new devices close by, jamming, drones broadcasting Remote ID, Kismet's Wi-Fi attacks.
+
 Stop watching to free the radios for scans. A drive and a watch can't run at the same time.
-The first time on the box's own browser, accept the certificate warning and enter the dashboard
-token once.
 
 ### 6. If the box hangs or won't boot
 

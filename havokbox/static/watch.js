@@ -38,7 +38,7 @@ async function api(method, path, body) {
   let r;
   try {
     r = await fetch(path, { method, cache: "no-store", signal: ctl.signal,
-      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      headers: Object.assign({ "Content-Type": "application/json" }, token ? { Authorization: "Bearer " + token } : {}),
       body: body ? JSON.stringify(body) : undefined });
   } finally { clearTimeout(t); }
   if (r.status === 401) { lock("Token rejected."); throw new Error("unauthorized"); }
@@ -48,7 +48,9 @@ async function api(method, path, body) {
 }
 
 function lock(why) {
+  const had = !!token;
   token = ""; localStorage.removeItem("hb_token");
+  if (!had && why === "Token rejected.") why = "";   // first visit from another device: just ask
   clearInterval(timer); timer = null;
   $("#main").hidden = true; $("#token-form").hidden = false;
   $("#token-err").textContent = why || ""; $("#token").focus();
@@ -129,10 +131,44 @@ function drawAlerts(alerts) {
     el("span", { class: "time" }, new Date(a.ts * 1000).toLocaleTimeString()),
     a.acked ? null : el("button", { class: "btn", type: "button", onclick: async (e) => {
       e.target.disabled = true;
-      try { await api("POST", "/api/wardrive/ack", { alert_id: a.id }); } catch (err) { $("#msg").textContent = err.message; }
+      try { await api("POST", "/api/watch/ack", { kind: "alert", id: a.id }); } catch (err) { $("#msg").textContent = err.message; }
       refresh();
     } }, "Got it"))));
 }
+
+const RADIO_LONG = { ble: "Bluetooth", wifi: "Wi-Fi", ism: "radio sensors", tpms: "tire sensors",
+  lora: "LoRa nodes", host: "network devices", subghz: "sub-GHz remotes" };
+function drawArea(a) {
+  a = a || { remembered: {}, new: [] };
+  const parts = Object.entries(a.remembered || {}).map(([r, n]) => `${n} ${RADIO_LONG[r] || r}`);
+  $("#area-sum").textContent = parts.length
+    ? "Remembered here: " + parts.join(", ") + ". Anything not on this list shows up below the first time it's heard."
+    : "Nothing remembered yet. The first watch (30 min) or first scan of each radio learns what's normal here.";
+  const ul = $("#newlist");
+  if (!a.new || !a.new.length) { ul.replaceChildren(el("li", { class: "empty" }, "Nothing new since the box learned this area.")); return; }
+  ul.replaceChildren(...a.new.map((n) => el("li", { class: n.acked ? "acked" : "medium" },
+    el("span", { class: "phrase" }, n.label || n.what),
+    el("span", { class: "detail" }, [n.what, n.detail, n.source === "watch" ? "heard while watching" : "found by a scan"].filter(Boolean).join(" · ")),
+    el("span", { class: "time" }, new Date(n.ts * 1000).toLocaleString()),
+    n.acked ? null : el("button", { class: "btn", type: "button", onclick: async (e) => {
+      e.target.disabled = true;
+      try { await api("POST", "/api/watch/ack", { kind: "new", id: n.id }); } catch (err) { $("#msg").textContent = err.message; }
+      refresh();
+    } }, "Got it"))));
+}
+
+let forgetArmed = null;
+$("#forget").addEventListener("click", async () => {
+  const b = $("#forget");
+  if (!forgetArmed) {
+    b.textContent = "Tap again: the box relearns this area from scratch";
+    forgetArmed = setTimeout(() => { forgetArmed = null; b.textContent = "Forget what's normal here"; }, 5000);
+    return;
+  }
+  clearTimeout(forgetArmed); forgetArmed = null; b.textContent = "Forget what's normal here";
+  try { await api("POST", "/api/area/forget", { confirm: "forget" }); } catch (err) { $("#msg").textContent = err.message; }
+  refresh();
+});
 
 function render(s) {
   last = s;
@@ -150,11 +186,11 @@ function render(s) {
     st.className = "status on";
   } else { st.textContent = "Not watching. Radios are free for scans."; st.className = "status"; }
   const rows = s.radar || [];
-  drawRadar(rows); drawList(rows); drawBands(s.bands); drawAlerts(s.alerts);
+  drawRadar(rows); drawList(rows); drawBands(s.bands); drawAlerts(s.alerts); drawArea(s.area);
 }
 
 async function refresh() {
-  if (busy || !token) return;
+  if (busy || !$("#token-form").hidden) return;
   busy = true;
   try { render(await api("GET", "/api/watch")); $("#msg").textContent = ""; }
   catch (e) { if (e.message !== "unauthorized") $("#msg").textContent = "Can't reach the box: " + e.message; }
@@ -174,4 +210,4 @@ function start() {
   refresh();
   clearInterval(timer); timer = setInterval(refresh, POLL_MS);
 }
-if (token) start(); else lock();
+start();   // on the box itself no token is needed; elsewhere a 401 brings up the token box

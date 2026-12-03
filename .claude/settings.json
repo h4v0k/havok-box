@@ -51,6 +51,8 @@
       "Bash(*labs.json*)",
       "Bash(hb engage forget*)",
       "Bash(*engage forget*)",
+      "Bash(*api/area*)",
+      "Bash(*api/watch*)",
       "Bash(*engage start*)",
       "Bash(*engage end*)",
       "Write(/config/scope.yaml)",

@@ -9,6 +9,7 @@
 <body>
 <form id="token-form" class="login" autocomplete="off" hidden>
   <h1>havok-box Watch</h1>
+  <p class="hint">On the box's own screen no token is needed. From a phone or another computer, enter the dashboard token once.</p>
   <label for="token">Dashboard token</label>
   <input id="token" type="password" autocomplete="off" required>
   <p id="token-err" class="msg" role="alert"></p>
@@ -41,6 +42,13 @@
         <li><span class="dot new"></span>New here</li>
       </ul>
       <p class="hint">Inner ring: close (same house or yard). Middle: nearby. Outer: far. Signal strength only, not direction.</p>
+    </section>
+
+    <section class="card" aria-labelledby="new-h">
+      <h2 id="new-h">New in the area</h2>
+      <p id="area-sum" class="hint"></p>
+      <ul id="newlist" class="alerts"></ul>
+      <button id="forget" class="btn" type="button">Forget what's normal here</button>
     </section>
 
     <section class="card" aria-labelledby="close-h">

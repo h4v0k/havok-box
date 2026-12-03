@@ -145,29 +145,84 @@ class WatchServiceTest(ServiceTest):
         self.assertFalse(self.h.watch_state()[1]["running"])
         self.assertIsNone(self.wd.watch)
 
-    def test_new_device_alert_after_learning_and_familiar_next_session(self):
+    def attach_area(self):
+        from havokbox.area import AreaCache
+        self.area = AreaCache(self.store, self.db.dev_key, clock=lambda: self.wall[0])
+        self.wd.area = self.area
+        self.h.area = self.area
+
+    def test_new_device_alert_after_learning_and_remembered_next_time(self):
+        self.attach_area()
         self.wd.start(mode="watch")
-        self.run.ble = [{"addr": "AA:BB:CC:DD:EE:02", "rssi": -50, "name": "Unknown Tag"}]
-        self.wd.tick_ble()                                 # heard during learning: no alert
+        self.run.ble = [{"addr": "AA:BB:CC:DD:EE:02", "rssi": -50, "name": "Neighbor TV"}]
+        self.wd.tick_ble()                                 # first-ever watch: learning, silent
         self.mono[0] += watch.LEARN_S + 10
         self.wall[0] += watch.LEARN_S + 10
         self.wd.tick_ble()
-        kinds = [a["kind"] for a in self.h.watch_state()[1]["alerts"]]
-        self.assertEqual(kinds, [])                        # heard during learning = settled in
+        st = self.h.watch_state()[1]
+        self.assertEqual((st["alerts"], st["area"]["new"]), ([], []))
+        self.assertEqual(st["area"]["remembered"], {"ble": 1})
         self.run.ble = [{"addr": "AA:BB:CC:DD:EE:03", "rssi": -50, "name": "Stranger"}]
         self.wd.tick_ble()
         self.mono[0] += watch.NEW_MIN_SPAN_S + 1
         self.wall[0] += watch.NEW_MIN_SPAN_S + 1
         self.wd.tick_ble()
-        alerts = self.h.watch_state()[1]["alerts"]
-        self.assertEqual([a["kind"] for a in alerts], ["new_device"])
-        self.assertEqual(alerts[0]["name"], "Stranger")                  # from RAM...
-        disk = json.dumps(self.db.query("SELECT * FROM alerts"))
-        self.assertNotIn("Stranger", disk)                               # ...never on disk
-        self.assertNotIn("aa:bb:cc:dd:ee:03", disk)
+        st = self.h.watch_state()[1]
+        self.assertEqual([a["kind"] for a in st["alerts"]], ["new_device"])
+        self.assertEqual(st["alerts"][0]["severity"], "medium")
+        self.assertEqual(st["alerts"][0]["name"], "Stranger")
+        self.assertEqual([n["label"] for n in st["area"]["new"]], ["Stranger (aa:bb:cc:dd:ee:03)"])
+        self.assertNotIn("Stranger", json.dumps(self.db.query("SELECT * FROM alerts")))
         self.wd.stop()
-        self.wd.start(mode="watch")                        # next watch: it's familiar now
-        self.assertIn(self.db.dev_key("ble", None, "aa:bb:cc:dd:ee:03"), self.wd.watch.familiar)
+        # next watch: no learning period (Bluetooth already learned) and the stranger is known now
+        self.wd.start(mode="watch")
+        self.assertNotIn("ble", self.wd._watch_learn)
+        self.run.ble = [{"addr": "AA:BB:CC:DD:EE:03", "rssi": -50, "name": "Stranger"},
+                        {"addr": "AA:BB:CC:DD:EE:04", "rssi": -80, "name": "Far Thing"}]
+        self.wd.tick_ble()
+        st = self.h.watch_state()[1]
+        self.assertEqual({r["name"]: r["new"] for r in st["radar"]}, {"Stranger": False, "Far Thing": True})
+        self.assertEqual(st["area"]["new"][0]["label"], "Far Thing (aa:bb:cc:dd:ee:04)")   # logged right away
+
+    def test_dashboard_scan_feeds_the_same_cache(self):
+        self.attach_area()
+        self.wd.start(mode="watch")
+        self.run.ble = [{"addr": "AA:BB:CC:DD:EE:05", "rssi": -50}]
+        self.wd.tick_ble()
+        self.wd.stop()
+        self.assertTrue(self.area.knows("ble", self.db.dev_key("ble", None, "aa:bb:cc:dd:ee:05")))
+        # the short watch only half-learned Bluetooth: the next scan settles it silently...
+        self.assertEqual(self.area.observe_finding("ble", "ble_devices", {"devices": [
+            {"addr": "AA:BB:CC:DD:EE:05"}, {"addr": "AA:BB:CC:DD:EE:06", "name": "Car"}]}), [])
+        # ...and from then on every scan flags what's new
+        new = self.area.observe_finding("ble", "ble_devices", {"devices": [
+            {"addr": "AA:BB:CC:DD:EE:06"}, {"addr": "AA:BB:CC:DD:EE:07", "name": "Van"}]})
+        self.assertEqual([n["label"] for n in new], ["Van (aa:bb:cc:dd:ee:07)"])
+
+    def test_short_watches_add_up_to_the_learning_period(self):
+        self.attach_area()
+        for _ in range(3):                                  # three 12-minute watches = 36 min
+            self.wd.start(mode="watch")
+            self.run.ble = [{"addr": "AA:BB:CC:DD:EE:08", "rssi": -50}]
+            self.wd.tick_ble()
+            self.mono[0] += 12 * 60
+            self.wall[0] += 12 * 60
+            self.wd.stop()
+        self.assertGreaterEqual(self.area.settled_s("ble"), watch.LEARN_S)
+        self.wd.start(mode="watch")
+        self.assertNotIn("ble", self.wd._watch_learn)
+
+    def test_watch_ack_endpoint(self):
+        self.attach_area()
+        self.area.observe_finding("ble", "ble_devices", {"devices": [{"addr": "AA:00:00:00:00:01"}]})
+        self.area.observe_finding("ble", "ble_devices", {"devices": [{"addr": "AA:00:00:00:00:02"}]})
+        nid = self.area.recent_new()[0]["id"]
+        self.assertEqual(self.h.watch_ack({"kind": "new", "id": nid})[0], 200)
+        self.assertTrue(self.area.recent_new()[0]["acked"])
+        self.assertEqual(self.h.watch_ack({"kind": "x", "id": 1})[0], 400)
+        self.assertEqual(self.h.area_forget({})[0], 400)
+        self.assertEqual(self.h.area_forget({"confirm": "forget"})[0], 200)
+        self.assertEqual(self.area.summary()["remembered"], {})
 
     def test_rotating_wifi_macs_never_new(self):
         self.wd.start(mode="watch")
@@ -182,6 +237,15 @@ class WatchServiceTest(ServiceTest):
         st = self.h.watch_state()[1]
         self.assertEqual([r["radio"] for r in st["radar"]], ["wifi"])   # heard, shown...
         self.assertEqual(st["alerts"], [])                               # ...but never "new"
+
+    def test_watch_never_caches_hotspot_aps(self):
+        self.attach_area()
+        self.wd.start(mode="watch")
+        self.run.kismet_devices = [{"kismet.device.base.macaddr": "02:11:22:33:44:55",
+                                    "kismet.device.base.type": "Wi-Fi AP",
+                                    "kismet.device.base.signal": {"kismet.common.signal.last_signal": -40}}]
+        self.wd.tick_kismet()
+        self.assertEqual(self.area.summary()["remembered"], {})
 
     def test_jamming_alert_from_floor_sweeps(self):
         self.wd.start(mode="watch")

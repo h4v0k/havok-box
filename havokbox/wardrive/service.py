@@ -138,6 +138,7 @@ class WardriveService:
         self.watch = None                  # watch.Live while a watch session runs (RAM only)
         self.jam = None                    # watch.Jamming while a watch session runs
         self.mesh_nodes_path = None        # set by the server: the LoRa bridge's nodes.json
+        self.area = None                   # area.AreaCache (set by the server): what's normal here
         self._speed_hist = collections.deque(maxlen=120)   # (mono, speed or None)
         self._reset_guard()
 
@@ -316,6 +317,7 @@ class WardriveService:
                 raise WardriveError("a collector is still stopping; try again in a moment")
             self._record_own_tpms()
             self._safe_exposure()
+            self._watch_save_learning()
             self.db.end_session(self.sid, "switched", self.track.distance_m if self.track else 0, self.wall())
             sid = self.db.start_session(note, self.wall(), mode=mode)
             self.sid, self.mode, self.started_mono = sid, mode, self.mono()
@@ -351,6 +353,7 @@ class WardriveService:
                 for t in self._threads:
                     t.join(timeout=10)
             self._clean_ble_scratch()
+            self._watch_save_learning()
             self._trim_plain()
             if self.mode == "watch":
                 self.plain = {}                # a watch keeps no plain IDs once it stops
@@ -457,7 +460,7 @@ class WardriveService:
         w = self.watch
         if self.mode == "watch" and w is not None:
             self._watch_seen(w, key, radio, tclass or kind, rssi, ts, live_name or name,
-                             random_addr or (radio == "wifi" and kind != "ap" and _laa(dev_id)), extra)
+                             random_addr or (radio == "wifi" and _laa(dev_id)), extra)
         if tclass:
             self.kinds[key] = tclass
         # RAM only, capped; cleared at stop except for devices that raised an alert (Phase 6 #2)
@@ -474,6 +477,8 @@ class WardriveService:
     def _store_obs(self, obs) -> None:
         if not obs or self.sid is None:
             return
+        if self.mode == "watch":
+            self._area_feed(obs)
         sid = self.sid
         if self.db.add_cells(sid, obs) >= CELL_CAP and not getattr(self, "_capping", False):
             self._capping = True
@@ -573,14 +578,14 @@ class WardriveService:
         if self.mode != "watch":
             self.watch = self.jam = None
             return
-        familiar, seed = set(), {}
-        try:   # heard in any earlier watch session = familiar (newest sessions first, PK index range)
-            for srow in self.db.query("SELECT id FROM wardrive_sessions WHERE mode='watch' AND id != ? "
-                                      "ORDER BY started DESC LIMIT 200", (self.sid or "",)):
-                familiar |= {r["dev_key"] for r in self.db.query(
-                    "SELECT DISTINCT dev_key FROM device_cells WHERE session_id=?", (srow["id"],))}
-                if len(familiar) >= 200_000:
-                    break
+        seed = {}
+        area = self.area
+        # Radios the area cache hasn't fully learned keep learning (silently) until they've had
+        # 30 min of watching in total; short watches add up (area_learn).
+        self._watch_learn = {r: (area.settled_s(r) if area is not None else 0.0)
+                             for r in ("ble", "wifi", "ism", "tpms", "lora")
+                             if area is None or area.settled_s(r) < watch.LEARN_S}
+        try:
             since = self.wall() - 7 * 24 * 3600
             for r in self.db.query("SELECT f.band, f.median_db FROM rf_floor f JOIN wardrive_sessions s "
                                    "ON s.id=f.session_id WHERE s.mode='watch' AND f.ts >= ? ORDER BY f.ts",
@@ -588,7 +593,7 @@ class WardriveService:
                 seed.setdefault(r["band"], []).append(r["median_db"])
         except Exception as exc:
             self._note(f"watch history: {type(exc).__name__}")
-        self.watch = watch.Live(familiar)
+        self.watch = watch.Live(knows=(lambda radio, key: area.knows(radio, key)) if area else None)
         self.jam = watch.Jamming(seed)
         self._watch_i = 0
         self._last_watch_floor = None
@@ -597,16 +602,60 @@ class WardriveService:
         r = w.seen(key, radio, kind, rssi, ts, name, random_addr, extra)
         if not r:
             return
-        age = self.mono() - (self.started_mono or self.mono())
-        if age < watch.LEARN_S:
-            w.mark(r, familiar=True)     # heard while settling in = part of the neighborhood
-        if w.is_new_alert(r, age):
+        learning = self._watch_learning(radio)
+        if learning:
+            w.mark(r, familiar=True)     # this radio is still learning what's normal here
+        if w.is_new_alert(r, 0 if learning else watch.LEARN_S):
             w.mark(r, flagged=True)
             what = WATCH_KIND_NAMES.get(r.get("kind") or radio, WATCH_RADIO_NAMES.get(radio, "device"))
-            # No name and no plain ID on disk: the Watch screen adds the name from RAM (privacy).
-            self._alert("new_device", "low", key, None,
+            # The alert row has no name: the area log (area_new) has the label; screen adds it from RAM.
+            self._alert("new_device", "medium", key, None,
                         f"New {what} close by for {int((r['last'] - r['first']) // 60)} min, "
                         f"{int(r['rssi'])} dBm")
+
+    def _area_feed(self, obs) -> None:
+        """Remember everything a watch hears; the first sighting of a device is logged as new."""
+        area, w = self.area, self.watch
+        if area is None or w is None:
+            return
+        entries = []
+        for o in obs:
+            r = w.row(o["dev_key"]) or {}
+            label = r.get("name")
+            plain = self.plain.get(o["dev_key"])
+            rnd = bool(r.get("random")) or (o["radio"] == "wifi" and _laa(plain))   # hotspots rotate too
+            entries.append({"radio": o["radio"], "dev_key": o["dev_key"], "random": rnd,
+                            "label": f"{label} ({plain})" if label and plain and o["radio"] in ("ble", "wifi")
+                            else (label or plain),
+                            "detail": " ".join(x for x in (
+                                f"{int(o['rssi'])} dBm" if isinstance(o.get("rssi"), (int, float)) else "",
+                                r.get("extra") or "") if x)})
+        by_radio: dict[str, list] = {}
+        for e in entries:
+            by_radio.setdefault(e["radio"], []).append(e)
+        for radio, es in by_radio.items():
+            try:
+                area.observe(es, "watch", learning=self._watch_learning(radio))
+            except Exception as exc:
+                self._note(f"area cache: {type(exc).__name__}")
+
+    def _watch_learning(self, radio: str) -> bool:
+        prior = getattr(self, "_watch_learn", {}).get(radio)
+        if prior is None:
+            return False
+        return prior + (self.mono() - (self.started_mono or self.mono())) < watch.LEARN_S
+
+    def _watch_save_learning(self) -> None:
+        """Bank this watch's learning time so short watches add up to the 30 min."""
+        area = self.area
+        if self.mode != "watch" or area is None:
+            return
+        age = self.mono() - (self.started_mono or self.mono())
+        for radio in getattr(self, "_watch_learn", {}):
+            try:
+                area.add_learning(radio, age)
+            except Exception as exc:
+                self._note(f"area learning: {type(exc).__name__}")
 
     def tick_watch_sdr(self) -> None:
         """One SDR thread: rtl_433 windows round the three bands, a floor sweep every 5 min."""

@@ -516,8 +516,34 @@ class Handlers:
                            "phrase": phrase_for(r["kind"]), "detail": r["detail"],
                            "name": wd.watch_name(r["dev_key"]) if r.get("dev_key") else None,   # RAM only
                            "acked": r["acked"] is not None} for r in rows]
+        area = getattr(self, "area", None)
+        view["area"] = ({**area.summary(), "new": area.recent_new(40)} if area is not None
+                        else {"remembered": {}, "learned": [], "new": []})
         view["server_ts"] = time.time()
         return 200, view
+
+    def watch_ack(self, body) -> tuple[int, dict]:
+        b = body or {}
+        what, nid = b.get("kind"), b.get("id")
+        if what not in ("alert", "new") or not isinstance(nid, int) or isinstance(nid, bool):
+            return 400, {"status": "error", "reason": "kind (alert|new) and id required"}
+        if what == "alert":
+            return self.wardrive_ack({"alert_id": nid})
+        area = getattr(self, "area", None)
+        if area is None:
+            return 404, {"status": "disabled"}
+        area.ack(nid)
+        return 200, {"status": "ok"}
+
+    def area_forget(self, body) -> tuple[int, dict]:
+        if (body or {}).get("confirm") != "forget":
+            return 400, {"status": "error", "reason": "confirm must be 'forget'"}
+        area = getattr(self, "area", None)
+        if area is None:
+            return 404, {"status": "disabled"}
+        area.forget()
+        self.api.store.log("area", "area device cache cleared; next scans relearn what's normal")
+        return 200, {"status": "ok"}
 
     def watch_toggle(self, body) -> tuple[int, dict]:
         on = (body or {}).get("on")
@@ -864,6 +890,9 @@ def build(cfg: BoxConfig | None = None):
                                  mine=cfg.wardrive_mine, retention_days=cfg.wardrive_retention_days,
                                  notifier=notifier, alpr_path=cfg.alpr_path,
                                  quiet_zones=cfg.guard_quiet_zones)
+    from .area import AreaCache
+    h.area = AreaCache(store, wdb.dev_key)          # what's normal here: fed by watch + dashboard scans
+    orch.area = h.wardrive.area = h.area
     from . import mesh as _mesh
     h.wardrive.mesh_nodes_path = os.path.join(_mesh.mesh_dir(data_dir), "nodes.json")
     h.wardrive.boot()
@@ -916,6 +945,36 @@ def build(cfg: BoxConfig | None = None):
     return h
 
 
+LOCAL_PATHS = frozenset({"/api/watch", "/api/watch/ack", "/api/area/forget"})   # token-free from the box itself only
+
+
+def local_watch_ok(path: str, client: str, host_header: str | None, method: str = "GET",
+                   content_type: str | None = None, origin: str | None = None,
+                   fetch_site: str | None = None) -> bool:
+    """The box's own screen reaches the Watch screen's API without a token: only from the box
+    itself (loopback client), only with a loopback Host header (a DNS-rebinding page arrives with
+    its own hostname), and only the Watch endpoints. Everything else still needs the token."""
+    h = (host_header or "").strip().lower()
+    if h.startswith("["):
+        h = h[1:].split("]", 1)[0]
+    else:
+        h = h.rsplit(":", 1)[0] if h.count(":") == 1 else h
+    if not (path in LOCAL_PATHS and client in ("127.0.0.1", "::1") and h in ("127.0.0.1", "localhost", "::1")):
+        return False
+    # Another web page open in the box's browser must not drive these (CSRF): POSTs must be JSON
+    # (forces a CORS preflight, which this server never grants) and same-origin when the browser says.
+    if fetch_site and fetch_site.lower() not in ("same-origin", "none"):
+        return False
+    if origin and origin.lower() != "null":
+        o = origin.lower().split("://", 1)[-1].split("/", 1)[0]
+        if o != (host_header or "").strip().lower():
+            return False
+    elif origin:
+        return False
+    if method.upper() != "GET" and (content_type or "").split(";", 1)[0].strip().lower() != "application/json":
+        return False
+    return True
+
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; "
                                "base-uri 'none'; form-action 'self'",
@@ -940,10 +999,16 @@ def create_app(handlers: Handlers | None = None):
 
     h = handlers or build()
 
+    def local_ok(request) -> bool:
+        return local_watch_ok(request.url.path, request.client.host if request.client else "",
+                              request.headers.get("host"), request.method,
+                              request.headers.get("content-type"), request.headers.get("origin"),
+                              request.headers.get("sec-fetch-site"))
+
     class Guard(BaseHTTPMiddleware):
         async def dispatch(self, request, call_next):
             if request.url.path.startswith("/api/") and not h.authorized(
-                    request.headers.get("authorization"), request.url.path):
+                    request.headers.get("authorization"), request.url.path) and not local_ok(request):
                 resp = JSONResponse({"status": "unauthorized"}, status_code=401)
             else:
                 resp = await call_next(request)
@@ -1119,6 +1184,14 @@ def create_app(handlers: Handlers | None = None):
         b = await body(request)
         return reply(await run_in_threadpool(h.watch_toggle, b))
 
+    async def watch_ack_post(request):
+        b = await body(request)
+        return reply(await run_in_threadpool(h.watch_ack, b))
+
+    async def area_forget_post(request):
+        b = await body(request)
+        return reply(await run_in_threadpool(h.area_forget, b))
+
     async def get_desktop(request):
         return reply(h.desktop(request.client.host if request.client else None))
 
@@ -1134,6 +1207,8 @@ def create_app(handlers: Handlers | None = None):
         Route("/api/desktop", get_desktop),
         Route("/api/watch", watch_get),
         Route("/api/watch", watch_post, methods=["POST"]),
+        Route("/api/watch/ack", watch_ack_post, methods=["POST"]),
+        Route("/api/area/forget", area_forget_post, methods=["POST"]),
         Route("/api/hardware", get_hardware),
         Route("/api/mine", mine_get),
         Route("/api/mine/add", mine_add, methods=["POST"]),
@@ -1188,7 +1263,7 @@ def main() -> None:  # pragma: no cover - Pi entry point
     cfg = BoxConfig.load()
     ssl = tls_args(cfg)
     uvicorn.run(create_app(build(cfg)), host="0.0.0.0", port=8443 if ssl else 8080,
-                workers=1, log_level="warning", **ssl)
+                workers=1, log_level="warning", proxy_headers=False, **ssl)   # client IP = real peer
 
 
 if __name__ == "__main__":  # pragma: no cover

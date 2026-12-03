@@ -77,4 +77,11 @@ class Orchestrator:
             res.get("data", {}), ctx.mode,
         )
         self.store.log("ran", f"{spec.category} [{ctx.mode}] -> {res['summary']}")
+        area = getattr(self, "area", None)
+        if fresh and area is not None:   # remember what this scan heard; note what's new to the area
+            try:
+                for n in area.observe_finding(res["space"], res["kind"], res.get("data", {})):
+                    self.store.log("new_in_area", f"{n.get('label')} ({n['radio']})")
+            except Exception as exc:
+                self.store.log("error", f"area cache: {exc}")
         return {"status": "ok", "result_id": res["result_id"], "summary": res["summary"], "new": fresh}
