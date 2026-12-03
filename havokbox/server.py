@@ -160,8 +160,21 @@ class Handlers:
         self.publisher = publisher
 
     # ---- auth -------------------------------------------------------------
-    def authorized(self, auth_header: str | None, path: str = "/api/") -> bool:
-        """Dashboard token reaches everything; the tablet's guard token only /api/guard/*."""
+    @property
+    def pin(self):
+        if getattr(self, "_pin", None) is None:
+            from .pinauth import PinGate
+            secret = self.cfg.token or getattr(self, "_pin_secret", None)
+            if not secret:
+                self._pin_secret = secret = os.urandom(32).hex()   # no token: sessions end on restart
+            self._pin = PinGate(getattr(self.cfg, "pin_hash", ""), secret)
+        return self._pin
+
+    def authorized(self, auth_header: str | None, path: str = "/api/", cookie: str | None = None) -> bool:
+        """PIN session cookie reaches everything. Behind it, for scripts only: the dashboard token
+        reaches everything and the tablet's guard token only /api/guard/*."""
+        if cookie and self.pin.valid(cookie):
+            return True
         if not auth_header or not auth_header.startswith("Bearer "):
             return False
         given = auth_header[7:].encode()
@@ -946,6 +959,21 @@ def build(cfg: BoxConfig | None = None):
 
 
 LOCAL_PATHS = frozenset({"/api/watch", "/api/watch/ack", "/api/area/forget"})   # token-free from the box itself only
+PUBLIC_PATHS = frozenset({"/api/login", "/api/logout", "/api/session"})
+
+
+def same_origin_json(request) -> bool:
+    ct = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    if ct != "application/json":
+        return False
+    site = (request.headers.get("sec-fetch-site") or "").lower()
+    if site and site not in ("same-origin", "none"):
+        return False
+    origin = request.headers.get("origin")
+    if origin:
+        o = origin.lower().split("://", 1)[-1].split("/", 1)[0]
+        return o == (request.headers.get("host") or "").strip().lower()
+    return True
 
 
 def local_watch_ok(path: str, client: str, host_header: str | None, method: str = "GET",
@@ -985,6 +1013,9 @@ SECURITY_HEADERS = {
 }
 
 
+from .pinauth import COOKIE, SESSION_S  # noqa: E402
+
+
 def create_app(handlers: Handlers | None = None):
     from pathlib import Path
 
@@ -1007,13 +1038,43 @@ def create_app(handlers: Handlers | None = None):
 
     class Guard(BaseHTTPMiddleware):
         async def dispatch(self, request, call_next):
-            if request.url.path.startswith("/api/") and not h.authorized(
-                    request.headers.get("authorization"), request.url.path) and not local_ok(request):
+            path = request.url.path
+            cookie = request.cookies.get(COOKIE)
+            if path in PUBLIC_PATHS:
+                resp = await call_next(request)
+            elif path.startswith("/api/") and not h.authorized(
+                    request.headers.get("authorization"), path, cookie) and not local_ok(request):
                 resp = JSONResponse({"status": "unauthorized"}, status_code=401)
+            elif (path.startswith("/api/") and cookie and request.method != "GET"
+                  and not request.headers.get("authorization") and not same_origin_json(request)):
+                # cookie logins: another site can't make the browser post here (CSRF)
+                resp = JSONResponse({"status": "refused", "reason": "cross-site request"}, status_code=403)
             else:
                 resp = await call_next(request)
             resp.headers.update(SECURITY_HEADERS)
             return resp
+
+    async def login(request):
+        b = await body(request)
+        ip = request.client.host if request.client else "?"
+        ok, msg = await run_in_threadpool(h.pin.login, ip, str(b.get("pin", "")))
+        if not ok:
+            h.api.store.log("login", f"wrong or locked PIN from {ip}")
+            return JSONResponse({"status": "denied", "reason": msg}, status_code=401 if "Wrong" in msg else 429)
+        h.api.store.log("login", f"PIN login from {ip}")
+        resp = JSONResponse({"status": "ok"})
+        resp.set_cookie(COOKIE, h.pin.new_session(), max_age=SESSION_S, httponly=True, samesite="strict",
+                        secure=request.url.scheme == "https", path="/")
+        return resp
+
+    async def logout(request):
+        resp = JSONResponse({"status": "ok"})
+        resp.delete_cookie(COOKIE, path="/")
+        return resp
+
+    async def session(request):
+        return JSONResponse({"pin_set": h.pin.enabled,
+                             "logged_in": h.pin.valid(request.cookies.get(COOKIE)) or local_ok(request)})
 
     async def body(request: Request) -> dict:
         try:
@@ -1205,6 +1266,9 @@ def create_app(handlers: Handlers | None = None):
         Route("/api/jobs/{job_id}", get_job),
         Route("/api/console", get_console),
         Route("/api/desktop", get_desktop),
+        Route("/api/login", login, methods=["POST"]),
+        Route("/api/logout", logout, methods=["POST"]),
+        Route("/api/session", session),
         Route("/api/watch", watch_get),
         Route("/api/watch", watch_post, methods=["POST"]),
         Route("/api/watch/ack", watch_ack_post, methods=["POST"]),

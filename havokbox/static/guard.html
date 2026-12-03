@@ -9,11 +9,11 @@
 <body>
 <main id="root" class="guard" data-view="token">
   <form id="token-form" class="center" autocomplete="off">
-    <h1>Guard token</h1>
-    <label class="sr" for="token">Token</label>
-    <input id="token" type="password" autocomplete="off" required>
+    <h1>Enter your PIN</h1>
+    <label class="sr" for="token">PIN</label>
+    <input id="token" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="12" autocomplete="current-password" required>
     <p id="token-err" class="msg" role="alert"></p>
-    <button class="btn big primary" type="submit">Save token</button>
+    <button class="btn big primary" type="submit">Unlock</button>
   </form>
   <section id="start" class="center" hidden>
     <button id="start-btn" class="btn huge primary" type="button" disabled>Park to start</button>

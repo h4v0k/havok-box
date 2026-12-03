@@ -202,12 +202,25 @@ scp -r "havok:$(ssh havok hb last)" .   # copies the most recent scan folder
 - **Full Kali desktop in a browser:** the dashboard's Desktop tab (noVNC) works in Safari, on the
   Mac, a tablet or a phone. See `docs/desktop.md`.
 
-### 5. Watch screen and the area cache (what's new around the box)
+### 5. Logging in: one PIN, no tokens
 
-Double-click **havok-box Watch** on the box's desktop. On the box itself there's **no token**: the
+The dashboard, Watch and Guard screens ask for a PIN instead of a token. Set it once on the box:
+
+```bash
+sudo hb-pin          # asks twice; stored only as a salted hash in /etc/havokbox/havokbox.env
+```
+
+Enter it once per phone or computer; it's remembered for 30 days (an HttpOnly cookie). Setting a
+new PIN logs every device out. Wrong guesses are throttled: 5 from one device locks it out for 5
+minutes (doubling up to an hour), and 20 box-wide in 10 minutes locks everyone out for 10 minutes.
+The Watch screen on the box's own screen needs nothing. The console keeps its own password.
+
+### 5b. Watch screen and the area cache (what's new around the box)
+
+Double-click **havok-box Watch** on the box's desktop. On the box itself there's **no PIN**: the
 page and its controls answer only to the box's own browser (loopback, with a loopback address in
 the browser's address bar). From the phone or Mac, open `/watch.html` on the dashboard (or the
-**Watch screen** button on the Drive tab); there the dashboard token you already saved is used.
+**Watch screen** button on the Drive tab); there your PIN login (remembered 30 days) is used.
 The first time on the box's browser, accept the certificate warning once.
 
 **The area cache.** The box remembers every device it has heard where it's parked, and keeps that

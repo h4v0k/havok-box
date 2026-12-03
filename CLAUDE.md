@@ -29,10 +29,10 @@ owner's phone; see `docs/mesh.md`). The owner (havok) drives it from a phone das
   the owner's own node. Keep its replies report-only.
 - **Watch and the area cache are the owner's.** Don't start or stop watch mode, ack its alerts, or
   clear the area cache (`/api/watch*`, `/api/area/*`), even though the box's own browser reaches
-  them without a token. The settings deny for those paths is best-effort, not a security boundary:
+  them without a PIN. The settings deny for those paths is best-effort, not a security boundary:
   this rule is what counts.
-- **Don't touch secrets.** Leave `/etc/havokbox/`, `/data/havokbox/secrets/`, `config/box.json` and
-  the dashboard token alone.
+- **Don't touch secrets.** Leave `/etc/havokbox/`, `/data/havokbox/secrets/`, `config/box.json`, the
+  dashboard PIN (`hb-pin`) and token alone, and don't try to guess or log in with the PIN.
 - **Ask before you change** system config: networking (`havokbox-net`, NetworkManager), firewall,
   systemd units, or udev.
 

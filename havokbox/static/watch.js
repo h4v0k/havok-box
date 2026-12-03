@@ -11,7 +11,8 @@ const KIND = { weather: "Weather sensor", security: "Alarm sensor", doorbell: "D
   google_dult: "Google tracker", tile: "Tile tracker", smarttag: "SmartTag", chipolo: "Chipolo" };
 const RING = { close: "close", near: "nearby", far: "far" };
 
-let token = localStorage.getItem("hb_token") || "";
+let token = "";   // PIN session lives in an HttpOnly cookie; nothing stored here
+localStorage.removeItem("hb_token");
 let timer = null, busy = false, last = null;
 
 function el(tag, attrs = {}, ...kids) {
@@ -38,29 +39,32 @@ async function api(method, path, body) {
   let r;
   try {
     r = await fetch(path, { method, cache: "no-store", signal: ctl.signal,
-      headers: Object.assign({ "Content-Type": "application/json" }, token ? { Authorization: "Bearer " + token } : {}),
+      headers: { "Content-Type": "application/json" },
       body: body ? JSON.stringify(body) : undefined });
   } finally { clearTimeout(t); }
-  if (r.status === 401) { lock("Token rejected."); throw new Error("unauthorized"); }
+  if (r.status === 401) { lock(""); throw new Error("unauthorized"); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.reason || j.status || ("HTTP " + r.status));
   return j;
 }
 
+async function pinLogin(pin) {
+  const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pin }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.reason || "Wrong PIN.");
+}
 function lock(why) {
-  const had = !!token;
-  token = ""; localStorage.removeItem("hb_token");
-  if (!had && why === "Token rejected.") why = "";   // first visit from another device: just ask
   clearInterval(timer); timer = null;
   $("#main").hidden = true; $("#token-form").hidden = false;
   $("#token-err").textContent = why || ""; $("#token").focus();
 }
-$("#token-form").addEventListener("submit", (e) => {
+$("#token-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  token = $("#token").value.trim(); $("#token").value = "";
-  if (!token) return;
-  localStorage.setItem("hb_token", token);
-  start();
+  const pin = $("#token").value.trim(); $("#token").value = "";
+  if (!pin) return;
+  try { await pinLogin(pin); start(); }
+  catch (err) { $("#token-err").textContent = err.message; }
 });
 
 function ago(s) {

@@ -7,7 +7,8 @@ const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const PHASES = ["recon", "enumerate", "test", "report"];
 const POLL_MS = 3000;
 
-let token = localStorage.getItem("hb_token") || "";
+let token = "ok";   // PIN session lives in an HttpOnly cookie; this only says "unlocked"
+localStorage.removeItem("hb_token");
 let state = null;
 let lastJson = "";
 let pending = null;          // proposal shown in the confirm sheet
@@ -29,28 +30,34 @@ function el(tag, attrs = {}, ...kids) {
 async function call(method, path, body) {
   const r = await fetch(path, {
     method,
-    headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (r.status === 401) { lock("Token rejected."); throw new Error("unauthorized"); }
+  if (r.status === 401) { lock(""); throw new Error("unauthorized"); }
   const data = await r.json().catch(() => ({}));
   if (!r.ok && r.status !== 202) throw new Error(data.reason || data.status || ("HTTP " + r.status));
   return data;
 }
 
 // ---- auth -----------------------------------------------------------------
+async function pinLogin(pin) {
+  const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pin }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.reason || "Wrong PIN.");
+}
 function lock(msg) {
-  token = ""; localStorage.removeItem("hb_token");
+  token = "";
   $("#app").hidden = true; $("#login").hidden = false;
   $("#login-err").textContent = msg || "";
   $("#token").focus();
 }
-$("#login-form").addEventListener("submit", (e) => {
+$("#login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  token = $("#token").value.trim();
-  localStorage.setItem("hb_token", token);
+  const pin = $("#token").value.trim();
   $("#token").value = "";
-  start();
+  try { await pinLogin(pin); token = "ok"; start(); }
+  catch (err) { $("#login-err").textContent = err.message; $("#token").focus(); }
 });
 
 // ---- rendering ------------------------------------------------------------
@@ -665,7 +672,7 @@ function start() {
   refresh();
   clearInterval(timer); timer = setInterval(() => { if (token) refresh(); }, POLL_MS);
 }
-if (token) start(); else lock();
+start();   // a 401 from the first poll brings up the PIN box
 
 // ---- wardrive (Drive tab) --------------------------------------------------
 let wd = null;
@@ -707,7 +714,7 @@ function renderMap(d) {
 }
 
 async function download(session, fmt) {
-  const r = await fetch(`/api/wardrive/export?session=${encodeURIComponent(session)}&fmt=${fmt}`, { headers: { Authorization: "Bearer " + token } });
+  const r = await fetch(`/api/wardrive/export?session=${encodeURIComponent(session)}&fmt=${fmt}`);
   if (!r.ok) { const j = await r.json().catch(() => ({})); $("#wd-status").textContent = "Export failed: " + (j.reason || r.status); return; }
   const blob = await r.blob();
   const name = (r.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
@@ -842,7 +849,7 @@ function renderSurvey(d) {
     el("div", { class: "row" },
       el("span", { class: "sub", text: `${x.name} · ${x.status}` }),
       el("button", { type: "button", class: "btn", onclick: async () => {
-        const r = await fetch(`/api/survey/csv?survey=${encodeURIComponent(x.id)}`, { headers: { Authorization: "Bearer " + token } });
+        const r = await fetch(`/api/survey/csv?survey=${encodeURIComponent(x.id)}`);
         if (!r.ok) return;
         const a = el("a", { href: URL.createObjectURL(await r.blob()), download: `survey-${x.id}.csv` });
         document.body.append(a); a.click(); a.remove();

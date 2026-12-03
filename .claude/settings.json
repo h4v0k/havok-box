@@ -53,6 +53,8 @@
       "Bash(*engage forget*)",
       "Bash(*api/area*)",
       "Bash(*api/watch*)",
+      "Bash(*hb-pin*)",
+      "Bash(*api/login*)",
       "Bash(*engage start*)",
       "Bash(*engage end*)",
       "Write(/config/scope.yaml)",

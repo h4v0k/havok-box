@@ -4,7 +4,8 @@
 const POLL_MS = 2000, FAIL_LIMIT = 3, SPEAK_GAP_MS = 20000, ALPR_SHOW_MS = 8000;
 const $ = (s) => document.querySelector(s);
 
-let token = localStorage.getItem("hb_guard_token") || "";
+let token = "ok";   // PIN session cookie (HttpOnly); this only tracks "unlocked"
+localStorage.removeItem("hb_guard_token");
 let started = false, timer = null, polling = false;
 let state = null, fails = 0, linkLost = false, lostSpoken = false;
 let lastId = null;            // highest alert id seen (null until first response)
@@ -33,19 +34,25 @@ async function api(method, path, body) {
   try {
     r = await fetch(path, {
       method, cache: "no-store", signal: ctl.signal,
-      headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
     });
   } finally { clearTimeout(timeout); }
-  if (r.status === 401) { clearToken("Token rejected."); throw new Error("unauthorized"); }
+  if (r.status === 401) { clearToken(""); throw new Error("unauthorized"); }
   const data = await r.json().catch(() => ({}));
   if (r.status === 409) { const e = new Error(data.reason || "park first"); e.refused = true; throw e; }
   if (!r.ok) throw new Error("HTTP " + r.status);
   return data;
 }
 
+async function pinLogin(pin) {
+  const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pin }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.reason || "Wrong PIN.");
+}
 function clearToken(msg) {
-  token = ""; localStorage.removeItem("hb_guard_token");
+  token = "";
   clearInterval(timer); timer = null; started = false;
   show("token"); $("#token-err").textContent = msg || "";
 }
@@ -58,13 +65,13 @@ function show(view) {
   $("#root").dataset.view = view;
 }
 
-$("#token-form").addEventListener("submit", (e) => {
+$("#token-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  token = $("#token").value.trim();
-  if (!token) return;
-  localStorage.setItem("hb_guard_token", token);
-  $("#token").value = ""; $("#token-err").textContent = "";
-  begin();
+  const pin = $("#token").value.trim();
+  $("#token").value = "";
+  if (!pin) return;
+  try { await pinLogin(pin); token = "ok"; $("#token-err").textContent = ""; begin(); }
+  catch (err) { $("#token-err").textContent = err.message; }
 });
 
 $("#start-btn").addEventListener("click", () => {

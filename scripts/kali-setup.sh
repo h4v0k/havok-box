@@ -214,6 +214,29 @@ if [ ! -f "$ENVFILE" ]; then
 else
   ok "existing secrets kept"
 fi
+# hb-pin: set the dashboard PIN (stored only as a salted hash in the env file)
+cat > /usr/local/sbin/hb-pin <<EOF
+#!/usr/bin/env bash
+# Set the PIN for the dashboard, Watch and Guard screens. Logs every device out.
+set -euo pipefail
+[ "\$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
+if [ \$# -ge 1 ]; then pin="\$1"; else
+  read -rsp "New PIN (4-12 digits): " pin; echo
+  read -rsp "Again: " again; echo
+  [ "\$pin" = "\$again" ] || { echo "PINs don't match" >&2; exit 1; }
+fi
+hash="\$(PYTHONPATH="$APP_DIR" "$VENV/bin/python" -c 'import sys; from havokbox.pinauth import hash_pin; print(hash_pin(sys.argv[1]))' "\$pin" 2>/dev/null)" \
+  || { echo "PIN must be 4-12 digits" >&2; exit 1; }
+tmp="\$(mktemp)"; grep -v '^HAVOKBOX_PIN_HASH=' "$ENVFILE" > "\$tmp" || true
+echo "HAVOKBOX_PIN_HASH=\$hash" >> "\$tmp"
+install -m 0600 "\$tmp" "$ENVFILE"; rm -f "\$tmp"
+systemctl restart havokbox-dashboard 2>/dev/null || true
+echo "PIN set. Open the dashboard and enter it once per device (remembered 30 days)."
+EOF
+chmod 0700 /usr/local/sbin/hb-pin
+if ! grep -q '^HAVOKBOX_PIN_HASH=' "$ENVFILE"; then
+  warn "no dashboard PIN yet: run  sudo hb-pin  (the dashboard asks for it instead of a token)"
+fi
 if [ "${PW_GENERATED:-0}" -eq 1 ] && ! grep -q '^HAVOKBOX_ADMIN_PASSWORD=' "$ENVFILE"; then
   printf 'HAVOKBOX_ADMIN_PASSWORD=%s\n' "$ADMIN_PW" >> "$ENVFILE"   # generated in --unattended
   ok "recorded generated admin password"
@@ -771,7 +794,7 @@ cat <<EOF
 
 $(say "Done")
   Dashboard :  https://$BOX_IP:8443/
-  Token     :  $TOKEN
+  Login     :  the PIN you set with  sudo hb-pin
   CA cert   :  $CA_CRT   (install on phone/tablet; verify fingerprint)
   CA SHA-256:  ${FP:-<run provision to see>}
 EOF

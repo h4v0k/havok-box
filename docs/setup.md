@@ -88,7 +88,7 @@ hardware choice, not a secret). Note: VNC only uses the first 8 characters of th
 password.
 
 ## After it runs
-- Dashboard: `https://<box-ip>:8443/` (token printed at the end + in
+- Dashboard: `https://<box-ip>:8443/`, log in with the PIN from `sudo hb-pin` (the token printed at the end + in
   `/etc/havokbox/havokbox.env`).
 - Install `/data/havokbox/tls/box-ca.crt` on the phone/tablet as a trusted CA;
   verify the printed SHA-256.

@@ -11,10 +11,10 @@
 <body>
 <div id="login" class="login" hidden>
   <h1>havok-box</h1>
-  <p>Enter the dashboard token.</p>
+  <p>Enter your PIN.</p>
   <form id="login-form">
-    <label for="token" class="sr">Token</label>
-    <input id="token" type="password" autocomplete="current-password" required>
+    <label for="token" class="sr">PIN</label>
+    <input id="token" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="12" autocomplete="current-password" required>
     <button type="submit" class="btn primary">Unlock</button>
   </form>
   <p id="login-err" class="err" role="alert"></p>

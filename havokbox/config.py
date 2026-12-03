@@ -63,6 +63,7 @@ class BoxConfig:
     wardrive_retention_days: int = 7
     # Drive Guard (Phase 5)
     guard_token: str = ""                    # tablet token: reaches /api/guard/* only
+    pin_hash: str = ""                       # PIN login (HAVOKBOX_PIN_HASH, set with `sudo hb-pin`)
     discord_webhook: str = ""                # env HAVOKBOX_DISCORD_WEBHOOK only (never in box.json)
     discord_map_links: bool = False          # car position in phone alerts: opt-in (Guard #8)
     guard_quiet_zones: list = field(default_factory=list)   # [{"lat","lon","radius_m"}] home/work
@@ -97,6 +98,8 @@ class BoxConfig:
             cfg.publish_token = env["HAVOKBOX_PUBLISH_TOKEN"]
         if env.get("HAVOKBOX_GUARD_TOKEN"):
             cfg.guard_token = env["HAVOKBOX_GUARD_TOKEN"]
+        if env.get("HAVOKBOX_PIN_HASH"):
+            cfg.pin_hash = env["HAVOKBOX_PIN_HASH"]
         cfg.discord_webhook = env.get("HAVOKBOX_DISCORD_WEBHOOK", "")   # env only, by design
         if env.get("ANTHROPIC_API_KEY"):
             cfg.anthropic_api_key = env["ANTHROPIC_API_KEY"]

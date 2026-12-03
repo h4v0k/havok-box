@@ -9,9 +9,9 @@
 <body>
 <form id="token-form" class="login" autocomplete="off" hidden>
   <h1>havok-box Watch</h1>
-  <p class="hint">On the box's own screen no token is needed. From a phone or another computer, enter the dashboard token once.</p>
-  <label for="token">Dashboard token</label>
-  <input id="token" type="password" autocomplete="off" required>
+  <p class="hint">On the box's own screen nothing is needed. From a phone or another computer, enter your PIN once.</p>
+  <label for="token">PIN</label>
+  <input id="token" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="12" autocomplete="current-password" required>
   <p id="token-err" class="msg" role="alert"></p>
   <button class="btn primary" type="submit">Open</button>
 </form>
