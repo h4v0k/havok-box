@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Watch</title>
+<link rel="stylesheet" href="watch.css">
+</head>
+<body>
+<form id="token-form" class="login" autocomplete="off" hidden>
+  <h1>havok-box Watch</h1>
+  <label for="token">Dashboard token</label>
+  <input id="token" type="password" autocomplete="off" required>
+  <p id="token-err" class="msg" role="alert"></p>
+  <button class="btn primary" type="submit">Open</button>
+</form>
+
+<main id="main" hidden>
+  <header class="top">
+    <div>
+      <h1>Watch</h1>
+      <p id="status" class="status" role="status" aria-live="polite">Connecting…</p>
+    </div>
+    <div class="top-actions">
+      <button id="toggle" class="btn primary" type="button" disabled>Start watching</button>
+      <a class="btn" href="/">Dashboard</a>
+    </div>
+  </header>
+  <p id="msg" class="msg" role="alert"></p>
+
+  <div class="grid">
+    <section class="card radar-card" aria-labelledby="radar-h">
+      <h2 id="radar-h">Around the box</h2>
+      <svg id="radar" viewBox="-110 -110 220 220" role="img" aria-label="Devices by signal strength, closest in the middle"></svg>
+      <ul class="legend">
+        <li><span class="dot ble"></span>Bluetooth</li>
+        <li><span class="dot wifi"></span>Wi-Fi</li>
+        <li><span class="dot ism"></span>Sensors</li>
+        <li><span class="dot tpms"></span>Tires</li>
+        <li><span class="dot lora"></span>LoRa</li>
+        <li><span class="dot new"></span>New here</li>
+      </ul>
+      <p class="hint">Inner ring: close (same house or yard). Middle: nearby. Outer: far. Signal strength only, not direction.</p>
+    </section>
+
+    <section class="card" aria-labelledby="close-h">
+      <h2 id="close-h">Closest right now</h2>
+      <ul id="list" class="list"></ul>
+    </section>
+
+    <section class="card" aria-labelledby="bands-h">
+      <h2 id="bands-h">Jamming check</h2>
+      <ul id="bands" class="bands"></ul>
+      <p class="hint">Each band learns its normal noise level. A band that stays far above it gets flagged.</p>
+    </section>
+
+    <section class="card" aria-labelledby="alerts-h">
+      <h2 id="alerts-h">Alerts</h2>
+      <ul id="alerts" class="alerts"></ul>
+    </section>
+  </div>
+</main>
+<script src="watch.js"></script>
+</body>
+</html>

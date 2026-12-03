@@ -499,6 +499,50 @@ class Handlers:
             return 409, {"status": "error", "reason": str(exc)}
         return 200, {"status": "deleted"}
 
+    # ---- Watch (parked neighborhood monitor) ----------------------------------
+    def watch_state(self) -> tuple[int, dict]:
+        from .wardrive.service import phrase_for
+        wd = self._wd()
+        if wd is None:
+            return 200, {"available": False, "running": False}
+        view = wd.watch_view()
+        view["available"] = True
+        view["other_mode"] = wd.mode if (wd.running() and wd.mode != "watch") else None
+        rows = wd.db.query(
+            "SELECT a.id, a.ts, a.kind, a.severity, a.detail, a.dev_key, k.acked FROM alerts a "
+            "LEFT JOIN alert_acks k ON k.alert_id=a.id WHERE a.session_id=? ORDER BY a.id DESC LIMIT 30",
+            (wd.sid or "",)) if (wd.sid and wd.mode == "watch") else []
+        view["alerts"] = [{"id": r["id"], "ts": r["ts"], "kind": r["kind"], "severity": r["severity"],
+                           "phrase": phrase_for(r["kind"]), "detail": r["detail"],
+                           "name": wd.watch_name(r["dev_key"]) if r.get("dev_key") else None,   # RAM only
+                           "acked": r["acked"] is not None} for r in rows]
+        view["server_ts"] = time.time()
+        return 200, view
+
+    def watch_toggle(self, body) -> tuple[int, dict]:
+        on = (body or {}).get("on")
+        if not isinstance(on, bool):
+            return 400, {"status": "error", "reason": "on must be true or false"}
+        wd = self._wd()
+        if wd is None:
+            return 404, {"status": "disabled"}
+        from .wardrive.service import WardriveError
+        try:
+            if on:
+                if wd.running() and wd.mode != "watch":
+                    return 409, {"status": "error",
+                                 "reason": f"a {wd.mode} session is running; stop it first"}
+                sid = wd.sid if wd.running() else wd.start(mode="watch")
+                self.api.store.log("watch", "watch mode started")
+                return 200, {"status": "watching", "session": sid}
+            if wd.running() and wd.mode == "watch":
+                threading.Thread(target=wd.stop, daemon=True).start()
+                self.api.store.log("watch", "watch mode stopped")
+                return 202, {"status": "stopping"}
+            return 200, {"status": "idle"}
+        except WardriveError as exc:
+            return 409, {"status": "error", "reason": str(exc)}
+
     # ---- Drive Guard (tablet) ------------------------------------------------
     def guard_state(self, since) -> tuple[int, dict]:
         from .wardrive.service import phrase_for
@@ -820,6 +864,8 @@ def build(cfg: BoxConfig | None = None):
                                  mine=cfg.wardrive_mine, retention_days=cfg.wardrive_retention_days,
                                  notifier=notifier, alpr_path=cfg.alpr_path,
                                  quiet_zones=cfg.guard_quiet_zones)
+    from . import mesh as _mesh
+    h.wardrive.mesh_nodes_path = os.path.join(_mesh.mesh_dir(data_dir), "nodes.json")
     h.wardrive.boot()
     h.wardrive.load_alpr()
     # Rayhunter (fake cell tower detection), read-only poller (Phase 6 #4-#6)
@@ -1066,6 +1112,13 @@ def create_app(handlers: Handlers | None = None):
     async def get_hardware(request):
         return reply(await run_in_threadpool(h.hardware))   # shells out; can take ~20 s
 
+    async def watch_get(request):
+        return reply(await run_in_threadpool(h.watch_state))
+
+    async def watch_post(request):
+        b = await body(request)
+        return reply(await run_in_threadpool(h.watch_toggle, b))
+
     async def get_desktop(request):
         return reply(h.desktop(request.client.host if request.client else None))
 
@@ -1079,6 +1132,8 @@ def create_app(handlers: Handlers | None = None):
         Route("/api/jobs/{job_id}", get_job),
         Route("/api/console", get_console),
         Route("/api/desktop", get_desktop),
+        Route("/api/watch", watch_get),
+        Route("/api/watch", watch_post, methods=["POST"]),
         Route("/api/hardware", get_hardware),
         Route("/api/mine", mine_get),
         Route("/api/mine/add", mine_add, methods=["POST"]),

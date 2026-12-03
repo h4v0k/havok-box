@@ -202,7 +202,30 @@ scp -r "havok:$(ssh havok hb last)" .   # copies the most recent scan folder
 - **Full Kali desktop in a browser:** the dashboard's Desktop tab (noVNC) works in Safari, on the
   Mac, a tablet or a phone. See `docs/desktop.md`.
 
-### 5. If the box hangs or won't boot
+### 5. Watch screen (parked neighborhood radio monitor)
+
+Double-click **havok-box Watch** on the box's desktop (or open `/watch.html` on the dashboard from
+the phone or Mac, or the **Watch screen** button on the Drive tab). Press **Start watching**: the box
+holds its radios, listens only, and shows:
+
+- **Around the box:** a radar of everything heard in the last 5 minutes, sorted by signal strength
+  into close / nearby / far rings (strength only, not direction). Bluetooth, Wi-Fi, rtl_433 sensors
+  (weather stations, alarm and door sensors, doorbells, meters, key fobs, tire sensors) on
+  315/433.92/915 MHz, and LoRa nodes the Meshtastic bridge has heard.
+- **New here:** the first 30 minutes of a watch are a learning period. After that, a device that
+  wasn't heard in an earlier watch or during learning, is close (about -65 dBm or stronger) and
+  stays for 2+ minutes raises a low alert. Phones' rotating Bluetooth and Wi-Fi addresses never
+  count as new. "Familiar" comes from past watches kept for the retention period (7 days default).
+- **Jamming check:** every 5 minutes the 315, 433 and 915 MHz noise floor is measured. Each band
+  learns its normal level; three sweeps in a row 10 dB above it raise an alert.
+- **Alerts:** new devices, jamming, drones broadcasting Remote ID, and Kismet's Wi-Fi attack alerts.
+
+Names are kept in memory only while watching; the disk keeps the same keyed-hash IDs a drive does.
+Stop watching to free the radios for scans. A drive and a watch can't run at the same time.
+The first time on the box's own browser, accept the certificate warning and enter the dashboard
+token once.
+
+### 6. If the box hangs or won't boot
 
 - **Hang:** the Pi's hardware watchdog is armed by setup. If the system freezes for 14 seconds the
   Pi resets itself and comes back on its own.

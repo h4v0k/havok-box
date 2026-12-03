@@ -635,6 +635,26 @@ Icon=utilities-terminal
 Terminal=true
 Categories=Network;
 DESKTOP
+# Watch screen (parked neighborhood radio monitor): opens the dashboard's /watch.html in the browser
+cat > /usr/local/bin/hb-watch <<'EOF'
+#!/bin/sh
+# Opens the Watch screen. The dashboard serves HTTPS on 8443 once its cert exists, else HTTP on 8080.
+if [ -f /data/havokbox/tls/box.crt ]; then url="https://127.0.0.1:8443/watch.html"
+else url="http://127.0.0.1:8080/watch.html"; fi
+exec xdg-open "$url"
+EOF
+chmod 0755 /usr/local/bin/hb-watch
+cat > /usr/share/applications/havok-box-watch.desktop <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=havok-box Watch
+Comment=Neighborhood radio monitor: what's around, what's new, jamming check (receive only)
+Exec=hb-watch
+Icon=network-wireless
+Terminal=false
+Categories=Network;
+DESKTOP
+install -m 0755 -o "$RUN_USER" -g "$RUN_USER" /usr/share/applications/havok-box-watch.desktop "$DESK/"
 install -m 0755 -o "$RUN_USER" -g "$RUN_USER" /usr/share/applications/havok-box.desktop "$DESK/"
 install -m 0755 -o "$RUN_USER" -g "$RUN_USER" /usr/share/applications/havok-box-kit.desktop "$DESK/"
 ok "hb installed: run 'hb' for menus, 'hb gui' or the desktop icon for windows (scans in $DATA_DIR/scans)"

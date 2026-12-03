@@ -13,6 +13,9 @@ Collectors (all recon.passive; pinned argv built by the tested modules):
 - RF floor: rtl_power sweeps every 60 s, recorded only
 - Track: GPS fix → TrackRecorder (25 m / 10 s); "GNSS degraded" is a note, never an alert
 - Follow-me: every 60 s over your stops in this + the previous 24 h of sessions
+Watch mode (parked neighborhood monitor): BLE (+ drone Remote ID), Kismet, rtl_433 sensors on
+315/433/915 MHz, LoRa nodes the Meshtastic bridge has heard, and per-band jamming checks. Names
+live in RAM only (watch.Live); the disk keeps the same keyed-HMAC rows as a drive.
 """
 from __future__ import annotations
 
@@ -28,7 +31,7 @@ import threading
 import time
 
 from ..store import new_id
-from . import followme, geo, kismet_poll, rf_floor, trackers
+from . import followme, geo, kismet_poll, rf_floor, trackers, watch
 from .db import CELL_CAP
 from .gps import GpsReader, GpsState
 
@@ -132,6 +135,9 @@ class WardriveService:
         self._recent_pts = collections.deque(maxlen=60)
         self.last_exposure = None          # latest drive's exposure card (RAM, with plaintext)
         self.drones = None                 # remoteid.DroneTracker, set when available
+        self.watch = None                  # watch.Live while a watch session runs (RAM only)
+        self.jam = None                    # watch.Jamming while a watch session runs
+        self.mesh_nodes_path = None        # set by the server: the LoRa bridge's nodes.json
         self._speed_hist = collections.deque(maxlen=120)   # (mono, speed or None)
         self._reset_guard()
 
@@ -191,8 +197,8 @@ class WardriveService:
         return self.sid is not None
 
     def start(self, note: str = "", mode: str = "drive") -> str:
-        if mode not in ("drive", "sentry"):
-            raise WardriveError("mode must be drive or sentry")
+        if mode not in ("drive", "sentry", "watch"):
+            raise WardriveError("mode must be drive, sentry or watch")
         with self._lock:
             if self.sid is not None:
                 raise WardriveError("a session is already running")
@@ -216,6 +222,7 @@ class WardriveService:
             self.alpr_warner = self._new_warner()
             self.track = geo.TrackRecorder()
             self.plain, self.kinds, self.present_at_start = {}, {}, set()
+            self._watch_init()
             self._stop.clear()
             try:
                 self._ensure_reader()
@@ -230,6 +237,9 @@ class WardriveService:
             return sid
 
     def _collectors(self):
+        if self.mode == "watch":    # parked neighborhood monitor: everything that listens, no follow-me
+            return ((self.tick_track, 1), (self.tick_kismet, KISMET_EVERY_S), (self.tick_ble, 0),
+                    (self.tick_watch_sdr, 0), (self.tick_watch_mesh, WATCH_MESH_EVERY_S))
         if self.mode == "sentry":   # power (Guard #9): BLE + GPS, a sparse TPMS check, sentry rules
             return ((self.tick_track, 1), (self.tick_ble, 0), (self.tick_sentry, 10),
                     (self.tick_sdr_sentry, 0))
@@ -298,6 +308,8 @@ class WardriveService:
         with self._lock:
             if self.sid is None:
                 raise WardriveError("no session running")
+            if mode not in ("drive", "sentry", "watch"):
+                raise WardriveError("mode must be drive, sentry or watch")
             if mode == self.mode:
                 return self.sid
             if not self._halt_collectors():
@@ -309,6 +321,7 @@ class WardriveService:
             self.sid, self.mode, self.started_mono = sid, mode, self.mono()
             self.track = geo.TrackRecorder()
             self.present_at_start = set()
+            self._watch_init()
             self._reset_guard()
             self.alpr_warner = self._new_warner()
             self._stop.clear()
@@ -339,12 +352,15 @@ class WardriveService:
                     t.join(timeout=10)
             self._clean_ble_scratch()
             self._trim_plain()
+            if self.mode == "watch":
+                self.plain = {}                # a watch keeps no plain IDs once it stops
             self.db.end_session(self.sid, status, self.track.distance_m if self.track else 0, self.wall())
             self._note(f"session {self.sid} {status}, "
                                        f"{(self.track.distance_m if self.track else 0) / 1000:.1f} km")
             alive = any(t.is_alive() for t in self._threads)
             self.sid, self.mode, self.alpr_near = None, None, None
             if not alive:
+                self.watch = self.jam = None    # names were RAM-only; gone with the session
                 self._threads = []
                 self.orch.passive_only = False      # only after every collector is down
                 self.jobs.release(LANES)
@@ -360,6 +376,7 @@ class WardriveService:
             t.join()
         with self._lock:
             if self.sid is None:
+                self.watch = self.jam = None
                 self._threads = []
                 self.orch.passive_only = False
                 self.jobs.release(LANES)
@@ -434,8 +451,13 @@ class WardriveService:
     def _early(self) -> bool:
         return self.mono() - (self.started_mono or 0) < START_GRACE_S
 
-    def _obs(self, radio, kind, dev_id, rssi, lat, lon, ts, name=None, tclass=None):
+    def _obs(self, radio, kind, dev_id, rssi, lat, lon, ts, name=None, tclass=None,
+             live_name=None, random_addr=False, extra=None):
         key = self.db.dev_key(radio, kind, dev_id)
+        w = self.watch
+        if self.mode == "watch" and w is not None:
+            self._watch_seen(w, key, radio, tclass or kind, rssi, ts, live_name or name,
+                             random_addr or (radio == "wifi" and kind != "ap" and _laa(dev_id)), extra)
         if tclass:
             self.kinds[key] = tclass
         # RAM only, capped; cleared at stop except for devices that raised an alert (Phase 6 #2)
@@ -459,12 +481,15 @@ class WardriveService:
             threading.Thread(target=self.stop, kwargs={"status": "capped", "sid": sid}, daemon=True).start()
 
     def _alert(self, kind, severity, dev_key, dev_plain, detail, fix=None) -> bool:
+        if self.sid is None:
+            return False               # a collector finishing after stop: nothing to attach it to
         fix = fix or self.gps.fix()
         ts = self._now(fix)
         new = self.db.add_alert(self.sid, ts, kind, severity, dev_key or "-", dev_plain, detail,
                                 fix.get("lat"), fix.get("lon"), kismet_poll.alert_bucket(ts))
         if new and self.notifier is not None and getattr(self.notifier, "enabled", False) and \
-                (severity == "high" or self.mode == "sentry"):
+                (severity == "high" or self.mode == "sentry" or
+                 (self.mode == "watch" and severity == "medium")):   # parked: jamming / Wi-Fi attacks
             try:
                 self.notifier.send(f"{kind}:{dev_key}", kind, severity, f"{phrase_for(kind)} — {detail}",
                                    ts, fix.get("lat"), fix.get("lon"))
@@ -530,7 +555,8 @@ class WardriveService:
         fix = self.gps.fix()
         ts = self._now(fix)
         obs = [self._obs("ble", None, d["addr"], d.get("rssi"), fix.get("lat"), fix.get("lon"),
-                         ts, tclass=trackers.classify(d)) for d in devices if d.get("addr")]
+                         ts, tclass=trackers.classify(d), live_name=d.get("name"),
+                         random_addr=bool(d.get("random"))) for d in devices if d.get("addr")]
         self._store_obs(obs)
         if ble_ok:
             by_addr = {d["addr"].lower(): d for d in devices if d.get("addr")}
@@ -541,6 +567,122 @@ class WardriveService:
         self._ble_hook(devices, fix, ts)
         if not devices:
             self._stop.wait(5)   # no dongle / no output: don't spin
+
+    # ---- watch mode (parked neighborhood monitor) ---------------------------------
+    def _watch_init(self) -> None:
+        if self.mode != "watch":
+            self.watch = self.jam = None
+            return
+        familiar, seed = set(), {}
+        try:   # heard in any earlier watch session = familiar (newest sessions first, PK index range)
+            for srow in self.db.query("SELECT id FROM wardrive_sessions WHERE mode='watch' AND id != ? "
+                                      "ORDER BY started DESC LIMIT 200", (self.sid or "",)):
+                familiar |= {r["dev_key"] for r in self.db.query(
+                    "SELECT DISTINCT dev_key FROM device_cells WHERE session_id=?", (srow["id"],))}
+                if len(familiar) >= 200_000:
+                    break
+            since = self.wall() - 7 * 24 * 3600
+            for r in self.db.query("SELECT f.band, f.median_db FROM rf_floor f JOIN wardrive_sessions s "
+                                   "ON s.id=f.session_id WHERE s.mode='watch' AND f.ts >= ? ORDER BY f.ts",
+                                   (since,)):
+                seed.setdefault(r["band"], []).append(r["median_db"])
+        except Exception as exc:
+            self._note(f"watch history: {type(exc).__name__}")
+        self.watch = watch.Live(familiar)
+        self.jam = watch.Jamming(seed)
+        self._watch_i = 0
+        self._last_watch_floor = None
+
+    def _watch_seen(self, w, key, radio, kind, rssi, ts, name, random_addr, extra) -> None:
+        r = w.seen(key, radio, kind, rssi, ts, name, random_addr, extra)
+        if not r:
+            return
+        age = self.mono() - (self.started_mono or self.mono())
+        if age < watch.LEARN_S:
+            w.mark(r, familiar=True)     # heard while settling in = part of the neighborhood
+        if w.is_new_alert(r, age):
+            w.mark(r, flagged=True)
+            what = WATCH_KIND_NAMES.get(r.get("kind") or radio, WATCH_RADIO_NAMES.get(radio, "device"))
+            # No name and no plain ID on disk: the Watch screen adds the name from RAM (privacy).
+            self._alert("new_device", "low", key, None,
+                        f"New {what} close by for {int((r['last'] - r['first']) // 60)} min, "
+                        f"{int(r['rssi'])} dBm")
+
+    def tick_watch_sdr(self) -> None:
+        """One SDR thread: rtl_433 windows round the three bands, a floor sweep every 5 min."""
+        if self._last_watch_floor is None or self.mono() - self._last_watch_floor >= WATCH_FLOOR_EVERY_S:
+            self._last_watch_floor = self.mono()
+            self.tick_watch_floor()
+        if self._stop.is_set():
+            return
+        freq = watch.ISM_FREQS[self._watch_i % len(watch.ISM_FREQS)]
+        self._watch_i += 1
+        recs = watch.parse_ism(self.runner(watch.ism_argv(freq, watch.ISM_WINDOW_S, self.hw),
+                                           watch.ISM_WINDOW_S + 15))
+        fix = self.gps.fix()
+        ts = self._now(fix)
+        obs = []
+        for r in recs:
+            radio = "tpms" if r["kind"] == "tpms" else "ism"
+            obs.append(self._obs(radio, radio, f"{r['model']}:{r['id']}", r.get("rssi"), fix.get("lat"),
+                                 fix.get("lon"), ts, tclass=r["kind"], live_name=r["model"],
+                                 extra=freq.rstrip("M") + " MHz"))
+        self._store_obs(obs)
+
+    def tick_watch_floor(self) -> None:
+        if self.sid is None:
+            return
+        fix = self.gps.fix()
+        for band in watch.JAM_BANDS:
+            if self._stop.is_set():
+                return
+            m = rf_floor.parse_medians(self.runner(rf_floor.sweep_argv(band, hw=self.hw), 30))
+            db = m.get("median_db")
+            if db is None:
+                continue
+            self.db.add_rf(self.sid, self._now(fix), band, db, fix.get("lat"), fix.get("lon"))
+            jam = self.jam
+            detail = jam.observe(band, db) if jam is not None else None
+            if detail:
+                self._alert("jamming", "medium", f"band:{band}", None, detail, fix)
+
+    def tick_watch_mesh(self) -> None:
+        """LoRa nodes the Meshtastic bridge has heard (read its snapshot; never touches the radio)."""
+        if not self.mesh_nodes_path:
+            return
+        try:
+            with open(self.mesh_nodes_path) as fh:
+                snap = json.load(fh)
+        except (OSError, ValueError):
+            return
+        fix = self.gps.fix()
+        now = self._now(fix)
+        obs = []
+        for n in (snap.get("nodes") or [])[:200] if isinstance(snap, dict) else []:
+            if not isinstance(n, dict) or not n.get("id"):
+                continue
+            heard = n.get("last_heard_s")
+            if not isinstance(heard, (int, float)) or heard > watch.LIVE_WINDOW_S:
+                continue
+            snr = n.get("snr")
+            obs.append(self._obs("lora", "lora", str(n["id"]), None, fix.get("lat"), fix.get("lon"),
+                                 now - heard, tclass="mesh", live_name=n.get("name") or n.get("short"),
+                                 extra=f"SNR {snr:.0f} dB" if isinstance(snr, (int, float)) else None))
+        self._store_obs(obs)
+
+    def watch_view(self) -> dict:
+        now = self._now()
+        w, j = self.watch, self.jam
+        if self.mode != "watch" or w is None:
+            return {"running": False}
+        w.prune(now)
+        return {"running": True, "started_s": int(self.mono() - (self.started_mono or self.mono())),
+                "learning": self.mono() - (self.started_mono or self.mono()) < watch.LEARN_S,
+                "radar": w.radar(now), "bands": j.state() if j else []}
+
+    def watch_name(self, dev_key: str) -> str | None:
+        w = self.watch
+        return w.name_of(dev_key) if w is not None else None
 
     def tick_rf(self) -> None:
         fix = self.gps.fix()
@@ -815,7 +957,25 @@ class WardriveService:
 
 TRACKER_KINDS = {"findmy_separated", "google_dult", "tile", "smarttag", "chipolo"}
 
+WATCH_MESH_EVERY_S = 60
+
+
+def _laa(mac) -> bool:
+    """Locally administered (randomised) MAC: second hex digit is 2, 6, A or E."""
+    m = str(mac or "").strip().lower()
+    return len(m) >= 2 and m[1] in "26ae"
+
+WATCH_FLOOR_EVERY_S = 300
+WATCH_RADIO_NAMES = {"ble": "Bluetooth device", "wifi": "Wi-Fi device", "ism": "radio sensor",
+                     "tpms": "tire sensor", "lora": "LoRa mesh node"}
+WATCH_KIND_NAMES = {"tpms": "tire sensor", "weather": "weather sensor", "security": "alarm sensor",
+                    "doorbell": "doorbell", "smoke": "smoke alarm", "meter": "utility meter",
+                    "keyfob": "key fob", "sensor": "radio sensor", "mesh": "LoRa mesh node",
+                    "ap": "Wi-Fi network", "client": "Wi-Fi device"}
+
 PHRASES = {   # spoken on the tablet: 6 words or fewer (Guard #1)
+    "new_device": "New device close by",
+    "jamming": "Possible radio jamming",
     "drone": "Drone staying near you",
     "cell_suspicious": "Possible fake cell tower",
     "follow": "Device following you",

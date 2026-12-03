@@ -122,3 +122,4 @@ select.text { appearance: none; }
 .mine-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5em; padding: 0.4em 0;
   border-bottom: 1px solid var(--line, #2a3340); overflow-wrap: anywhere; }
 .mine-list li span { flex: 1 1 12em; }
+a.btn { display: block; text-decoration: none; margin-top: .6rem; }
