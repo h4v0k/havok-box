@@ -36,7 +36,10 @@ PLACEHOLDER = re.compile(r"\{([a-z]+)\}")
 KNOWN = {"target", "host", "port", "ports", "url", "domain", "iface", "wlan", "mon", "channel",
          "bdaddr", "hci", "outdir", "wordlist", "freq", "seconds", "tty",
          "sdr", "freqs", "fmin", "fmax", "demod", "mod", "baud"}
-RISKS = ("passive", "discovery", "probe", "active")
+RISKS = ("passive", "discovery", "probe", "active", "setup")
+# "setup" = works on the box's own hardware (flashing its boards), never on a target. Only these
+# commands may use it, and they bring their own typed confirmation.
+SETUP_CMDS = ("hb-flash-meshtastic",)
 CRED_DIRS = ("/usr/share/seclists/Passwords/Default-Credentials/", "/opt/havokbox/")
 WORDLIST_ROOTS = ("/usr/share/wordlists", "/usr/share/seclists", "/usr/share/dirb",
                   "/usr/share/dirbuster", str(Path.home() / "havok" / "wordlists"))
@@ -137,6 +140,8 @@ def validate_recipe(r: Recipe) -> None:
         raise KitError(f"{r.id}: unknown placeholder(s) {sorted(bad)}")
     if r.risk not in RISKS:
         raise KitError(f"{r.id}: risk must be one of {RISKS}")
+    if (r.risk == "setup") != (r.cmd.split()[:1] and r.cmd.split()[0] in SETUP_CMDS):
+        raise KitError(f"{r.id}: only the box's own flashers ({', '.join(SETUP_CMDS)}) use risk 'setup'")
     if FORBIDDEN.search(r.cmd):
         raise KitError(f"{r.id}: command uses a tool or mode that's not allowed on this box")
     if re.search(r"\bhydra\b", r.cmd):

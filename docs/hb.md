@@ -289,6 +289,10 @@ picture). Replaying a remote and
 other transmit steps stay on the dashboard, for things on your Known devices list, with approval.
 Only one program can use a radio at a time, so stop the matching dashboard job first.
 
+**Flash Meshtastic onto a Heltec V4** (tagged `setup`: it works on the box's own board, not a
+target) runs `hb-flash-meshtastic`: fresh install or update, newest stable firmware, chip and MD5
+checks, typed FLASH. Details in `docs/mesh.md`.
+
 - **Desktop:** double-click **havok-box toolbox** (or run `hb kit --gui`). It opens a page in the
   browser: pick a category or search, fill in the blanks (targets are suggested from the
   engagement), **Preview command**, then **Copy** or **Run in terminal**. Closing the small terminal

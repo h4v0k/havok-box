@@ -539,8 +539,11 @@ fi
 # ---- Meshtastic LoRa bridge (box <-> your phone over LoRa) ------------------------
 if [ "$WANT_RECON" -eq 1 ]; then
   say "Meshtastic bridge"
-  "$VENV/bin/pip" install -q meshtastic >/dev/null 2>&1 && ok "meshtastic library installed" \
-    || warn "pip install meshtastic failed (is the box online?)"
+  "$VENV/bin/pip" install -q meshtastic esptool >/dev/null 2>&1 && ok "meshtastic library and esptool installed" \
+    || warn "pip install meshtastic esptool failed (is the box online?)"
+  ln -sfn "$APP_DIR/scripts/flash-meshtastic.sh" /usr/local/sbin/hb-flash-meshtastic \
+    && ok "Meshtastic flasher: sudo hb-flash-meshtastic (or hb kit -> Handheld gadgets)"
+  install -d -m 0755 /var/lib/havokbox/firmware/meshtastic
   install -d -m 0750 -o "$RUN_USER" -g "$RUN_USER" "$DATA_DIR/mesh" "$DATA_DIR/mesh/outbox"
   cat > /etc/systemd/system/havokbox-mesh.service <<UNIT
 [Unit]

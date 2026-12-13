@@ -1461,6 +1461,22 @@
    "source": "https://meshtastic.org/docs/"
   },
   {
+   "id": "gadget-mesh-flash",
+   "category": "Handheld gadgets (Marauder, LoRa mesh)",
+   "name": "Flash Meshtastic onto a Heltec V4",
+   "what": "Install or update Meshtastic on a Heltec LoRa 32 V4 plugged into the box: finds the board, gets the newest stable firmware, checks it, and flashes it.",
+   "when": "A new Heltec V4 (pick Fresh install), or a firmware update for the box node or your phone's node (pick Update).",
+   "cmd": "hb-flash-meshtastic",
+   "needs": [
+    "hb-flash-meshtastic"
+   ],
+   "risk": "setup",
+   "root": true,
+   "est": "1-3 min",
+   "notes": "Menus ask which board (if more than one), Fresh install (erase) or Update (keep settings), then you type FLASH. It downloads only the V4 files (a few MB), checks their MD5s and that the chip really is a V4, and pauses the mesh bridge while it works. Offline: hb-flash-meshtastic --offline (uses the cached copy) or --zip <file>. Board not found? Hold BOOT, tap RST, let go of BOOT. Sends nothing over LoRa.",
+   "source": "https://meshtastic.org/docs/getting-started/flashing-firmware/esp32/cli-script/"
+  },
+  {
    "id": "gps-track",
    "category": "GPS",
    "name": "Log GPS positions",

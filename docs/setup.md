@@ -25,6 +25,8 @@ Claude Code is installed for the box user; see `docs/claude.md`.
 - **ZigBee dongle as a BLE sniffer:** Sniffle is cloned to `/opt/sniffle`. Flash the dongle once with
   `sudo scripts/flash-sniffle.sh` (it confirms first; wrong firmware can brick the dongle, and the
   script picks the right build for the Dongle Plus-P).
+- **Heltec V4 (Meshtastic):** esptool is installed and the flasher is `sudo hb-flash-meshtastic`
+  (also in `hb kit`). Use it once per new board; see `docs/mesh.md`.
 - **ADS-B (aircraft):** readsb is built from source (a few minutes on a Pi 5). Ship tracking (AIS) was removed.
 - **Point-and-click tools on the desktop:** Wireshark, Zenmap, gqrx (spectrum viewer, and the way
   to **listen** to VHF/UHF voice: click a signal, pick NFM), Universal Radio Hacker (sub-GHz capture
