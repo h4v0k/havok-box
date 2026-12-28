@@ -7,6 +7,7 @@
 <title>havok-box</title>
 <link rel="stylesheet" href="style.css">
 <script src="app.js" defer></script>
+<script src="privacy.js" defer></script>
 </head>
 <body>
 <div id="login" class="login" hidden>
@@ -35,6 +36,7 @@
     <button type="button" role="tab" data-tab="test" aria-selected="false">Test</button>
     <button type="button" role="tab" data-tab="report" aria-selected="false">Report</button>
     <button type="button" role="tab" data-tab="drive" aria-selected="false">Drive</button>
+    <button type="button" role="tab" data-tab="privacy" aria-selected="false">Privacy Sweep</button>
     <button type="button" role="tab" data-tab="mine" aria-selected="false">Known</button>
     <button type="button" role="tab" data-tab="desktop" aria-selected="false" hidden>Desktop</button>
     <button type="button" role="tab" data-tab="console" aria-selected="false" hidden>Console</button>
@@ -146,6 +148,7 @@
       <p id="mine-msg" class="hint" aria-live="polite"></p>
     </section>
 
+    <section id="tab-privacy" hidden></section>
     <section id="tab-drive" hidden>
       <h2>Wardrive</h2>
       <div class="card">
