@@ -47,6 +47,7 @@ async function pinLogin(pin) {
   if (!r.ok) throw new Error(j.reason || "Wrong PIN.");
 }
 function lock(msg) {
+  document.dispatchEvent(new Event("privacy-reset"));
   token = "";
   $("#app").hidden = true; $("#login").hidden = false;
   $("#login-err").textContent = msg || "";
@@ -552,6 +553,7 @@ function render() {
 async function refresh() {
   try {
     const s = await call("GET", "/api/state");
+    if (token) document.dispatchEvent(new CustomEvent("privacy-state", { detail: s.drift }));
     const j = JSON.stringify(s);
     if (j !== lastJson) { lastJson = j; state = s; render(); }
   } catch (e) { if (e.message !== "unauthorized") $("#status").textContent = "Box unreachable: " + e.message; }

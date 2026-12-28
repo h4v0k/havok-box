@@ -123,3 +123,12 @@ select.text { appearance: none; }
   border-bottom: 1px solid var(--line, #2a3340); overflow-wrap: anywhere; }
 .mine-list li span { flex: 1 1 12em; }
 a.btn { display: block; text-decoration: none; margin-top: .6rem; }
+
+#tab-privacy { display: grid; gap: .8rem; }
+#tab-privacy[hidden] { display: none; }
+#tab-privacy h2, #tab-privacy h3 { margin: 0 0 .5rem; }
+#tab-privacy .check { display: flex; gap: .7rem; align-items: center; min-height: 3rem; }
+#tab-privacy input[type=checkbox] { flex: none; }
+#tab-privacy textarea { resize: vertical; width: 100%; font: inherit; }
+#tab-privacy progress { width: 100%; accent-color: var(--accent); }
+#tab-privacy .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
